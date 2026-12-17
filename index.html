@@ -281,6 +281,10 @@ label.f input{font:inherit;font-size:1rem;color:var(--ink);background:var(--bg);
 .seg.three{grid-template-columns:repeat(3,1fr)}
 .badge-save{font-size:.68rem;color:var(--accent);border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:6px;vertical-align:1px}
 .row .num.c-settle{color:var(--muted);font-weight:500}
+.inst-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.inst-row label{display:flex;align-items:center;gap:10px;font-size:.92rem;color:var(--muted)}
+.inst-row select{font:inherit;font-size:16px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:44px}
+.inst-row .hint{margin:0}
 .usd-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .toggle{border:1px solid var(--line);background:none;border-radius:999px;padding:7px 12px;font-size:.88rem;color:var(--muted)}
 .toggle[aria-pressed="true"]{border-color:var(--in);color:var(--in);background:var(--soft);font-weight:600}
@@ -294,6 +298,8 @@ label.f input{font:inherit;font-size:1rem;color:var(--ink);background:var(--bg);
 .lite-banner{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:.86rem;line-height:1.55}
 .lite-banner.warn{border-left-color:var(--out)}
 .lite-banner b{font-weight:600}
+.lite-banner ul{margin:4px 0 0;padding-left:18px}
+.lite-banner li{margin:2px 0}
 .lite-banner .row{display:flex;gap:8px;flex-wrap:wrap}
 .lite-banner .row button{flex:1 1 auto}
 .bk-box{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
@@ -321,6 +327,10 @@ textarea.bk-text{font:12px/1.4 var(--mono);color:var(--ink);background:var(--bg)
   <div class="lite-banner" id="introBanner" hidden>
     <span><b>이 가계부는 지금 쓰는 이 기기, 이 앱(브라우저) 안에만 저장돼요.</b> 앱을 지우거나 데이터를 지우거나 폰을 바꾸면 기록이 사라질 수 있어요. 관리 탭의 <b>백업</b>으로 가끔 백업 텍스트를 메모 앱 같은 곳에 보관해 주세요.</span>
     <div class="row"><button type="button" class="ghost" id="introOk">알겠어요</button></div>
+  </div>
+  <div class="lite-banner" id="verBanner" hidden>
+    <span id="verText"></span>
+    <div class="row"><button type="button" class="ghost" id="verOk">확인</button></div>
   </div>
   <div class="lite-banner warn" id="bkBanner" hidden>
     <span id="bkBannerText"></span>
@@ -545,6 +555,7 @@ textarea.bk-text{font:12px/1.4 var(--mono);color:var(--ink);background:var(--bg)
           <li>카드로 쓴 돈은 쓸 때 지출로 잡히고, 카드값을 낼 때 통장 잔액에서 빠져요.</li>
           <li>자산 탭의 "월별 카드 미정산"에서 정산할 달을 체크하고 <b>정산하기</b>를 눌러요. 낸 통장과 날짜를 확인하고 저장해요. 일부만 냈으면 금액을 고쳐요.</li>
           <li>정산이 끝난 카드 지출은 내역에서 금액 옆에 체크가 붙어요.</li>
+          <li><b>할부</b>: 카드 지출을 기록할 때 할부 개월 수를 고르면, 결제한 달부터 그 개월 수만큼 카드값에 나눠 들어가요. 지출 합계에는 결제한 달에 전액이 잡혀요. 아직 청구되지 않은 달은 "할부 예정"으로 보이고, 할부 수수료가 있으면 수수료를 더한 금액을 적어요.</li>
         </ul>
 
         <h3>저축과 이체</h3>
@@ -633,6 +644,15 @@ textarea.bk-text{font:12px/1.4 var(--mono);color:var(--ink);background:var(--bg)
     <div class="amount-field">
       <input id="amount" inputmode="numeric" placeholder="0" aria-label="금액">
       <span>원</span>
+    </div>
+    <div class="inst-row" id="instRow" hidden>
+      <label>할부<select id="instSel" aria-label="할부 개월 수">
+        <option value="1">일시불</option><option value="2">2개월</option><option value="3">3개월</option><option value="4">4개월</option>
+        <option value="5">5개월</option><option value="6">6개월</option><option value="7">7개월</option><option value="8">8개월</option>
+        <option value="9">9개월</option><option value="10">10개월</option><option value="11">11개월</option><option value="12">12개월</option>
+        <option value="18">18개월</option><option value="24">24개월</option><option value="36">36개월</option>
+      </select></label>
+      <p class="hint" id="instHint" hidden></p>
     </div>
     <div class="usd-row" id="usdRow" hidden>
       <div class="seg small three" id="curSeg" role="group" aria-label="결제 통화" style="flex:1 1 100%">
@@ -1041,7 +1061,7 @@ function render(){
   allRows.forEach(r => {
     if (r.date >= me) return;
     if (r.type === "settle") dueEnd -= r.amount;
-    else if (r.type === "expense" && r.method === "card") dueEnd += r.amount;
+    else if (r.type === "expense" && r.method === "card") cardParts(r).forEach(([m, v]) => { if (m < me.slice(0,7)) dueEnd += v; });
   });
   $("afterSettle").hidden = dueEnd <= 0;
   if (dueEnd > 0) {
@@ -1127,6 +1147,7 @@ function render(){
       if (r.type === "income") { if (multiAcc()) parts.push(accName(r.accountId)); }
       else if (r.method === "cash") parts.push(accLabel(r.accountId));
       else if (r.method === "card") parts.push(cardLabel(r.cardId));
+      if (instOf(r) > 1) parts.push(`${instOf(r)}개월 할부`);
       if (isForeign(r.currency)) parts.push(fxAmtOf(r) ? `${fmtFx(r.currency, fxAmtOf(r))} 결제` : `${CUR[r.currency].label} 결제`);
       b.querySelector(".memo small").textContent = parts.join(" · ");
       if (!parts.length) b.querySelector(".memo small").remove();
@@ -1288,7 +1309,7 @@ function renderCards(t){
       li.innerHTML = `<button type="button" class="st-m"><span class="box"></span><span></span><span class="num"></span></button>`;
       const b = li.firstElementChild;
       b.setAttribute("aria-pressed", sel.has(m));
-      b.children[1].textContent = `${ymLabel(m)} 사용분`;
+      b.children[1].textContent = m > ym(new Date()) ? `${ymLabel(m)} 할부 예정` : `${ymLabel(m)} 사용분`;
       b.children[2].textContent = won(due);
       if (canWrite) b.onclick = () => { sel.has(m) ? sel.delete(m) : sel.add(m); renderCards(walletTotals()); };
       else b.disabled = true;
@@ -1495,7 +1516,7 @@ function setType(t){
   $("methodSeg").hidden = t !== "expense";
   if (t !== "expense") { setKind("var"); setCur("KRW"); }
   if (!catsOf(t).includes(form.cat)) form.cat = catsOf(t)[0];
-  drawChips(); refreshAcc();
+  drawChips(); refreshAcc(); refreshInst();
 }
 function refreshAcc(){
   const showCard = multiCard() && form.type === "expense" && form.method === "card";
@@ -1511,7 +1532,7 @@ function setKind(k){
   form.kind = k;
   $("kindSeg").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === k));
   if (k !== "fixed") form.fixedId = null;
-  drawFxPick();
+  drawFxPick(); refreshInst();
 }
 function drawFxPick(){
   const list = fixedThisMonth().filter(f => f.kind !== "save");
@@ -1545,8 +1566,17 @@ function drawChips(){
 function setMethod(m){
   form.method = m;
   $("methodSeg").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.m === m));
-  refreshAcc();
+  refreshAcc(); refreshInst();
 }
+function refreshInst(){
+  const on = form.type === "expense" && form.method === "card" && form.kind !== "fixed";
+  $("instRow").hidden = !on;
+  const n = on ? +$("instSel").value : 1;
+  const t = instPlan(digitsOf($("amount").value), n);
+  $("instHint").textContent = t; $("instHint").hidden = !t;
+}
+$("instSel").onchange = refreshInst;
+$("amount").addEventListener("input", () => refreshInst());
 function setCur(c){
   if (!isForeign(c)) c = "KRW";
   form.cur = c;
@@ -1579,25 +1609,43 @@ function settledIds(){
   const ids = new Set();
   cardList().forEach(c => {
     const dueMap = {}; cardMonthDue(c.id).forEach(x => dueMap[x.m] = x.due);
-    const byM = {};
+    const byM = {}, need = {}, got = {};
     allRows.forEach(r => {
-      if (r.type === "expense" && r.method === "card" && cardIdOf(r.cardId) === c.id) (byM[r.date.slice(0,7)] = byM[r.date.slice(0,7)] || []).push(r);
+      if (r.type === "expense" && r.method === "card" && cardIdOf(r.cardId) === c.id) {
+        const parts = cardParts(r); need[r.id] = parts.length; got[r.id] = 0;
+        parts.forEach(([m, v]) => (byM[m] = byM[m] || []).push({ r, v }));
+      }
     });
     Object.entries(byM).forEach(([m, list]) => {
-      let paid = list.reduce((a, r) => a + r.amount, 0) - (dueMap[m] || 0);
-      list.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.createdAt || 0) - (b.createdAt || 0));
-      for (const r of list) { if (r.amount <= paid) { ids.add(r.id); paid -= r.amount; } else break; }
+      let paid = list.reduce((a, x) => a + x.v, 0) - (dueMap[m] || 0);
+      list.sort((a, b) => a.r.date < b.r.date ? -1 : a.r.date > b.r.date ? 1 : (a.r.createdAt || 0) - (b.r.createdAt || 0));
+      for (const x of list) { if (x.v <= paid) { got[x.r.id]++; paid -= x.v; } else break; }
     });
+    Object.keys(need).forEach(id => { if (got[id] === need[id]) ids.add(id); });
   });
   return ids;
 }
 const ymLabel = m => { const [y, mo] = m.split("-"); return `${y === String(new Date().getFullYear()) ? "" : y + "년 "}${+mo}월`; };
+/* 할부: 결제한 달부터 N개월에 나눠 청구. 나누고 남는 원 단위는 첫 달에 붙인다 */
+const addYm = (m, k) => { const [y, mo] = m.split("-").map(Number); const d = new Date(y, mo - 1 + k, 1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`; };
+const instOf = r => (r && r.type === "expense" && r.method === "card" && r.inst >= 2) ? r.inst : 1;
+function cardParts(r){
+  const n = instOf(r), m0 = r.date.slice(0,7);
+  if (n === 1) return [[m0, r.amount]];
+  const base = Math.floor(r.amount / n), first = r.amount - base * (n - 1);
+  return Array.from({ length:n }, (_, i) => [addYm(m0, i), i === 0 ? first : base]);
+}
+function instPlan(amount, n){
+  if (!amount || n < 2) return "";
+  const base = Math.floor(amount / n), first = amount - base * (n - 1);
+  return first === base ? `매달 ${won(base)}씩 ${n}개월 동안 카드값에 나눠 들어가요.` : `첫 달 ${won(first)}, 이후 매달 ${won(base)}씩 ${n}개월 동안 카드값에 나눠 들어가요.`;
+}
 /* 카드의 사용 월별 미정산. 달을 지정한 정산(alloc)은 그 달에서, 지정 안 한 정산은 오래된 달부터 뺀다 */
 function cardMonthDue(cardId, excludeId){
   const spent = {}, paid = {}; let pool = 0;
   allRows.forEach(r => {
     if (r.type === "expense" && r.method === "card" && cardIdOf(r.cardId) === cardId) {
-      const m = r.date.slice(0,7); spent[m] = (spent[m] || 0) + r.amount;
+      cardParts(r).forEach(([m, v]) => spent[m] = (spent[m] || 0) + v);
     } else if (r.type === "settle" && r.id !== excludeId && cardIdOf(r.cardId) === cardId) {
       if (r.alloc) Object.entries(r.alloc).forEach(([m, v]) => paid[m] = (paid[m] || 0) + v);
       else pool += r.amount;
@@ -1623,7 +1671,7 @@ function drawStCard(){
 }
 function loadStMonths(preselect){
   stMonths = cardMonthDue(stCard, stId);
-  const want = preselect ?? stMonths.map(x => x.m);
+  const want = preselect ?? stMonths.filter(x => x.m <= ym(new Date())).map(x => x.m);
   stSel = new Set(want.filter(m => stMonths.some(x => x.m === m)));
   drawStMonths();
 }
@@ -1635,7 +1683,7 @@ function drawStMonths(){
     const b = document.createElement("button"); b.type = "button"; b.className = "st-m";
     b.setAttribute("aria-pressed", stSel.has(m));
     b.innerHTML = `<span class="box"></span><span></span><span class="num"></span>`;
-    b.children[1].textContent = `${ymLabel(m)} 사용분`;
+    b.children[1].textContent = m > ym(new Date()) ? `${ymLabel(m)} 할부 예정` : `${ymLabel(m)} 사용분`;
     b.children[2].textContent = won(due);
     b.onclick = () => { stSel.has(m) ? stSel.delete(m) : stSel.add(m); drawStMonths(); fillStAmount(); };
     $("stMonths").appendChild(b);
@@ -2014,6 +2062,7 @@ function openSheet(r, f){
   setCur(r ? r.currency : f ? f.currency : "KRW");
   $("usdAmt").value = r ? (fxAmtOf(r) || "") : f ? (fxAmtOf(f) || "") : "";
   $("amount").value = r ? r.amount.toLocaleString("ko-KR") : (f && expectOf(f)) ? expectOf(f).toLocaleString("ko-KR") : "";
+  $("instSel").value = String(instOf(r)); refreshInst();
   const today = new Date();
   const inMonth = ym(today) === ym(cur);
   $("date").value = r ? r.date : f ? dueDate(f, cur) : (inMonth ? ymd(today) : ymd(cur));
@@ -2042,6 +2091,8 @@ $("sheet").addEventListener("submit", async e => {
   if (form.type === "expense" && form.method === "card") Object.assign(body, storeCard(form.card));
   if (form.type === "expense") {
     body.method = form.method;
+    const n = +$("instSel").value;
+    if (form.method === "card" && body.kind !== "fixed" && n >= 2) body.inst = n;
     if (isForeign(form.cur)) { body.currency = form.cur; const u = usdOf($("usdAmt").value); if (u) body.fx = u; }
   }
   $("saveBtn").disabled = true;
@@ -2196,6 +2247,22 @@ $("fxDel").onclick = async () => {
 let tt;
 function toast(m){ const t=$("toast"); t.textContent=m; t.hidden=false; clearTimeout(tt); tt=setTimeout(()=>t.hidden=true,2000); }
 
+/* ---------- 버전 안내 ---------- */
+// 고칠 때마다 APP_VER를 올리고 APP_NOTES를 그 버전의 바뀐 점으로 바꾼다 (이력은 쌓지 않음)
+const APP_VER = "lite v1.2";
+const APP_NOTES = [
+  "카드 할부를 기록할 수 있어요. 카드 지출에서 할부 개월 수를 고르면 카드값 정산에 달마다 나눠 들어가요.",
+];
+function renderVerBanner(){
+  const box = $("verText"); box.innerHTML = "";
+  const t = document.createElement("b"); t.textContent = `새 버전 안내 · ${APP_VER}`; box.appendChild(t);
+  const ul = document.createElement("ul");
+  APP_NOTES.forEach(n => { const li = document.createElement("li"); li.textContent = n; ul.appendChild(li); });
+  box.appendChild(ul);
+}
+renderVerBanner();
+$("verOk").onclick = () => LocalDB.setMeta({ seenVer: APP_VER });
+
 /* ---------- 백업 (텍스트 복사·불러오기) ---------- */
 const BK_PREFIX = "GAGYEBU-LITE:1:";
 const BK_DAYS = 14;
@@ -2261,7 +2328,7 @@ $("bkCopyBtn").onclick = startBackup;
 $("bkBannerGo").onclick = startBackup;
 $("bkCopyAgain").onclick = async () => { toast(await copyText($("bkOut").value) ? "복사했어요" : "칸을 길게 눌러 직접 복사해 주세요"); };
 $("bkBannerLater").onclick = () => LocalDB.setMeta({ snooze: Date.now() + 3 * DAY });
-$("introOk").onclick = () => LocalDB.setMeta({ introOk: true });
+$("introOk").onclick = () => LocalDB.setMeta({ introOk: true, seenVer: APP_VER });   // 처음 쓰는 사람에게는 업데이트 안내를 띄우지 않음
 
 /* 불러오기 */
 let rsData = null, rsMode = "replace";
@@ -2326,6 +2393,7 @@ function checkBackup(){
   const m = LocalDB.meta();
   const has = allRows.length > 0;
   $("introBanner").hidden = !!m.introOk;
+  $("verBanner").hidden = !m.introOk || m.seenVer === APP_VER;
   const last = m.lastBackup;
   $("bkLast").textContent = last ? `마지막 백업: ${fmtDate(last)} (${daysSince(last) ? daysSince(last) + "일 전" : "오늘"})` : "아직 백업한 적이 없어요";
   const old = has && (!last || Date.now() - last > BK_DAYS * DAY);
